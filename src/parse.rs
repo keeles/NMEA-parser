@@ -73,12 +73,14 @@ pub fn parse_decimal_to_int(bytes: &[u8], precision: u32) -> Result<i32, ParseEr
 
     fn inner(int_part: &[u8], frac_part: &[u8], precision: u32) -> Option<i32> {
         let int = parse_i32(int_part)?;
-        let frac = parse_decimal(frac_part, precision)?;
+        let frac = parse_decimal(frac_part, precision)? as i32;
 
-        let total = int
-            .checked_mul(10i32.pow(precision))
-            .and_then(|v| v.checked_add(frac as i32))?;
-
+        let scaled = int.checked_mul(10i32.pow(precision))?;
+        let total = if int.is_negative() {
+            scaled.checked_sub(frac)?
+        } else {
+            scaled.checked_add(frac)?
+        };
         i32::try_from(total).ok()
     }
 
@@ -149,14 +151,44 @@ pub fn parse_u64(bytes: &[u8]) -> Option<u64> {
     })
 }
 
-/// Takes byte array and returns i32 representation
+/// Takes byte array and returns i32 representation.
+/// Accepts an optional leading '+' or '-'. Whitespace is rejected.
+/// "-0" is accepted as 0. A bare sign or empty-after-sign is invalid.
 pub fn parse_i32(bytes: &[u8]) -> Option<i32> {
-    bytes.iter().try_fold(0i32, |acc, &b| {
+    let (neg, digits) = match bytes.first() {
+        Some(b'-') => (true, &bytes[1..]),
+        Some(b'+') => (false, &bytes[1..]),
+        _ => (false, bytes),
+    };
+
+    if digits.is_empty() {
+        return if bytes.is_empty() { Some(0) } else { None };
+    }
+
+    let mut mag: u32 = 0;
+    for &b in digits {
         if !b.is_ascii_digit() {
             return None;
         }
-        acc.checked_mul(10)?.checked_add((b - b'0') as i32)
-    })
+        mag = mag.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+    }
+
+    if neg {
+        let min_mag = i32::MAX as u32 + 1;
+        if mag > min_mag {
+            return None;
+        }
+        if mag == min_mag {
+            Some(i32::MIN)
+        } else {
+            Some(-(mag as i32))
+        }
+    } else {
+        if mag > i32::MAX as u32 {
+            return None;
+        }
+        Some(mag as i32)
+    }
 }
 
 /// Takes byte array and returns u64 representation

@@ -142,4 +142,18 @@ mod tests {
         let lines = feed(&mut asm, &data);
         assert_eq!(lines, vec!["$BBB,3*00"]);
     }
+
+    #[test]
+    fn line_at_limit_is_kept_one_over_is_dropped() {
+        let mut asm = LineAssembler::new();
+        let mut ok = vec![b'$'];
+        ok.extend(std::iter::repeat(b'A').take(MAX_LINE - 1));
+        ok.extend_from_slice(b"\r\n");
+        assert_eq!(feed(&mut asm, &ok).len(), 1);
+
+        let mut over = vec![b'$'];
+        over.extend(std::iter::repeat(b'A').take(MAX_LINE));
+        over.extend_from_slice(b"\r\n");
+        assert!(feed(&mut asm, &over).is_empty());
+    }
 }

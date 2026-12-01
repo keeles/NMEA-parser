@@ -22,10 +22,10 @@ pub enum FixType {
 pub struct GSA {
     mode: GSAMode,
     fix_type: FixType,
-    prn_num: u32,
-    pdop_x100: u32,
-    hdop_x100: u32,
-    vdop_x100: u32,
+    pub prns: [Option<u32>; 12],
+    pub pdop_x100: u32,
+    pub hdop_x100: u32,
+    pub vdop_x100: u32,
 }
 
 impl GSA {
@@ -33,7 +33,7 @@ impl GSA {
         GSA {
             mode: GSAMode::M,
             fix_type: FixType::NA,
-            prn_num: 0,
+            prns: [None; 12],
             pdop_x100: 0,
             hdop_x100: 0,
             vdop_x100: 0,
@@ -66,16 +66,17 @@ pub fn build_gsa_struct(line: &[u8]) -> Result<GSA, LineError> {
                     FixType::NA
                 }
             }
-            2 => {
-                gsa_data.prn_num = parse_u32(field).ok_or(LineError::InvalidValue)?;
+            2..=13 => {
+                let idx = col - 2;
+                gsa_data.prns[idx] = Some(parse_u32(field).ok_or(LineError::InvalidValue)?);
             }
-            3 => {
+            14 => {
                 gsa_data.pdop_x100 = parse_decimal_to_uint(field, 2)?;
             }
-            4 => {
+            15 => {
                 gsa_data.hdop_x100 = parse_decimal_to_uint(field, 2)?;
             }
-            5 => {
+            16 => {
                 gsa_data.vdop_x100 = parse_decimal_to_uint(field, 2)?;
             }
             _ => continue,

@@ -23,7 +23,7 @@ impl GGA {
             utc_ms: 0,
             lat_e7: 0,
             lon_e7: 0,
-            gps_qual: 3,
+            gps_qual: 0,
             sv_in_use: 0,
             hdop_x100: 0,
             ortho_h_m_x100: 0,

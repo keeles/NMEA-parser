@@ -13,6 +13,7 @@ mod sentence;
 
 pub use checksum::verify_checksum;
 pub use data::NmeaData;
-pub use error::ParseError;
+pub use error::{LineError, ParseError};
 pub use line::{LineAssembler, MAX_LINE};
 pub use rmc::build_rmc_struct;
+pub use sentence::{Sentence, parse_line};

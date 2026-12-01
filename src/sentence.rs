@@ -1,7 +1,13 @@
 use crate::{
-    LineAssembler, error::LineError, gga::GGA, gsa::GSA, rmc::RMC, sentence, verify_checksum,
+    build_rmc_struct,
+    error::LineError,
+    gga::{GGA, build_gga_struct},
+    gsa::{GSA, build_gsa_struct},
+    rmc::RMC,
+    verify_checksum,
 };
 
+#[derive(Debug)]
 pub enum Sentence {
     RMC(RMC),
     GGA(GGA),
@@ -9,25 +15,21 @@ pub enum Sentence {
     Unknown,
 }
 
-pub fn parse_sentence(payload: &[u8], mut asm: LineAssembler) -> Result<Sentence, LineError> {
-    for &b in payload {
-        if let Some(line) = asm.push_byte(b) {
-            let checksum = verify_checksum(line).map_err(|_| LineError::InvalidValue)?;
-            if let Some(prefix) = checksum.split(|&b| b == b',').next() {
-                if prefix.len() != 5 {
-                    return Err(LineError::InvalidValue);
-                }
+pub fn parse_line(line: &[u8]) -> Result<Sentence, LineError> {
+    let body = verify_checksum(line).map_err(|_| LineError::InvalidValue)?;
 
-                match prefix.get(2..) {
-                    Some(b"RMC") => Ok(Sentence::RMC(RMC::default())),
-                    Some(b"GGA") => Ok(Sentence::GGA(GGA::default())),
-                    Some(b"GSA") => Ok(Sentence::GSA(GSA::default())),
-                    None => Err(LineError::InvalidValue),
-                    _ => Ok(Sentence::Unknown),
-                };
-            }
-        }
+    let mut parts = body.splitn(2, |&b| b == b',');
+    let prefix = parts.next().unwrap_or(&[]);
+    let fields = parts.next().unwrap_or(&[]);
+
+    if prefix.len() != 5 {
+        return Err(LineError::InvalidValue);
     }
 
-    Ok(Sentence::Unknown)
+    match &prefix[2..] {
+        b"RMC" => Ok(Sentence::RMC(build_rmc_struct(fields)?)),
+        b"GGA" => Ok(Sentence::GGA(build_gga_struct(fields)?)),
+        b"GSA" => Ok(Sentence::GSA(build_gsa_struct(fields)?)),
+        _ => Ok(Sentence::Unknown),
+    }
 }

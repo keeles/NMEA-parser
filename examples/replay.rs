@@ -1,17 +1,35 @@
-use nmea::{LineAssembler, verify_checksum};
+use nmea::{LineAssembler, parse_line, verify_checksum};
 
-pub fn main() {
-    let raw_data: &[u8] = include_bytes!("../tests/data/sample.nmea");
+fn main() {
+    let raw: &[u8] = include_bytes!("../tests/data/sample.nmea");
+
+    // cargo run --example replay -- 7   (feed in 7-byte chunks)
+    let chunk_size: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(raw.len());
 
     let mut asm = LineAssembler::new();
+    let (mut ok, mut err) = (0, 0);
 
-    for raw_line in raw_data.split_inclusive(|&b| b == b'\n') {
-        for &b in raw_line {
+    for chunk in raw.chunks(chunk_size) {
+        for &b in chunk {
             if let Some(line) = asm.push_byte(b) {
-                let checksum = verify_checksum(line).unwrap();
-                let s: String = String::from_utf8_lossy(checksum).into_owned();
-                println!("{s}");
+                if let Ok(body) = verify_checksum(line) {
+                    println!("BODY  {}", String::from_utf8_lossy(body));
+                }
+                match parse_line(line) {
+                    Ok(s) => {
+                        ok += 1;
+                        println!("OK    {s:?}");
+                    }
+                    Err(e) => {
+                        err += 1;
+                        println!("ERR   {e:?}  <- {}", String::from_utf8_lossy(line));
+                    }
+                }
             }
         }
     }
+    println!("--- {ok} parsed, {err} errors");
 }
