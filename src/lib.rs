@@ -1,19 +1,5 @@
 #![cfg_attr(not(test), no_std)]
 
-// ============================================================================
-// Public API design notes
-// ============================================================================
-//
-// Goal: firmware should only need this shape:
-//
-//     let mut parser = NmeaParser::new();
-//     for &byte in uart_bytes {
-//         if let Some(result) = parser.feed(byte) {
-//             match result { ... }
-//         }
-//     }
-//
-
 #[derive(Debug)]
 pub enum Sentence {
     Rmc(Rmc),
