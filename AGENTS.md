@@ -14,29 +14,30 @@
 ## Commands
 
 - `cargo build` — required check for `no_std` compatibility.
-- `cargo test` — currently 9 of 82 lib tests fail intentionally, plus 1 passing integration test. The failures mark known unfinished fixes; do not weaken assertions to make them green.
+- `cargo test` — 82 library tests and 5 integration tests pass.
 - `cargo test rmc::tests::coord_known_values` — run one test by module path.
 - `cargo test --test pipeline` — run only `tests/pipeline.rs`.
-- `cargo fmt --check` / `cargo clippy --all-targets` — useful, but clippy already has warnings (unused imports/dead code, discarded `Result` in `sentence.rs`). Don't clean unrelated warnings.
-- `cargo run --example replay` — print checksum-verified payloads from `tests/data/sample.nmea`.
+- `cargo test --test end_to_end` — run the raw-byte pipeline tests.
+- `cargo fmt --check` / `cargo clippy --all-targets` — useful, but clippy still has a few style warnings (type complexity, `repeat_n`). Don't clean unrelated warnings.
+- `cargo run --example replay` — parse `tests/data/sample.nmea` through `NmeaParser`.
+
+## Public API direction
+
+The firmware-facing API is a streaming `NmeaParser` that accepts raw bytes and
+returns parsed `Sentence` values only when a line is complete. `parse_full_sentence`
+is the public line-level entry point for callers that already frame their own lines.
 
 ## Architecture
 
-Data flow: bytes -> `LineAssembler` (82-byte NMEA line limit, resyncs on `$` and drops overlong lines) -> `verify_checksum` (XOR, requires `$...*HH`) -> per-type `build_*_struct` parsers.
+Data flow: bytes -> `LineAssembler` (82-byte NMEA line limit, resyncs on `$` and drops overlong lines) -> `parse_full_sentence` -> `verify_checksum` (XOR, requires `$...*HH`) -> per-type `parse_*` parsers.
 
-- `verify_checksum` returns the full payload between `$` and `*` (`GPGGA,123519,...`). The `build_*_struct` functions expect only the fields after the sentence ID (`123519,...` for GGA/RMC, `A,3,...` for GSA), so strip the first comma field before calling them.
-- `sentence.rs::parse_sentence` is unfinished: it discards its `match` result and always returns `Sentence::Unknown`; it is not re-exported.
-- `lib.rs` re-exports only `verify_checksum`, `LineAssembler`, `MAX_LINE`, `NmeaData`, `ParseError`, and `build_rmc_struct`. The GGA/GSA builders and all parsed struct fields are private; tests live inside each module to access them.
-- `data.rs::NmeaData` is an unused placeholder.
+- `parse_full_sentence` accepts a whole `$...*HH` line (a trailing `\r\n`, `\n`, or `\r` is optional), verifies the checksum, splits the talker+sentence ID from the comma fields, then dispatches to RMC/GGA/GSA. Unsupported, proprietary, or malformed sentence types return `Ok(Sentence::Unknown)`.
+- `verify_checksum` returns the full payload between `$` and `*` (`GPGGA,123519,...`). The `parse_*` functions (`parse_rmc`, `parse_gga`, `parse_gsa`) expect only the fields after the sentence ID (`123519,...` for GGA/RMC, `A,3,...` for GSA).
+- `lib.rs` exports `Date`, `NmeaError`, `Gga`, `Gsa`, `GsaMode`, `FixType`, `NmeaParser`, `Rmc`, `RmcStatus`, `Sentence`, and `parse_full_sentence`. `LineAssembler`, `MAX_LINE`, `verify_checksum`, and the `parse_*` helpers are crate-internal. Parsed fields are private and exposed through read-only getters.
 
 ## NMEA specifics
 
 - Talker IDs vary (`GP`, `GN`, `GL`, ...). Identify the sentence type from the three characters after the talker; do not hardcode `$GP`.
 - `tests/data/sample.nmea` contains GP/GN variants of RMC, GGA, and GSA, plus currently unsupported VTG, GLL, ZDA, and GSV sentences.
-- Empty comma fields mean “unavailable” and are currently skipped, leaving defaults. A default of `0` is not always distinguishable from a real zero fix.
+- Empty comma fields mean “unavailable” and are now stored as `None`. Use the getters to distinguish a missing value from a real zero.
 - GSA has 12 PRN fields, so its PDOP/HDOP/VDOP fields are at comma columns 14/15/16; a trailing system ID may follow.
-
-## Known-red tests
-
-- GGA negative altitude/geoid fail because `parse_decimal_to_int` does not accept `-`; `GGA::new` and `GGA::default` also disagree.
-- GSA reads DOPs from columns 3–5, but the 12 PRN fields put them at columns 14–16, leaving DOPs at 0 and silently ignoring invalid values.

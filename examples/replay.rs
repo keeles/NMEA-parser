@@ -1,4 +1,4 @@
-use nmea::{LineAssembler, parse_line, verify_checksum};
+use nmea::NmeaParser;
 
 fn main() {
     let raw: &[u8] = include_bytes!("../tests/data/sample.nmea");
@@ -9,27 +9,24 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(raw.len());
 
-    let mut asm = LineAssembler::new();
+    let mut parser = NmeaParser::new();
     let (mut ok, mut err) = (0, 0);
 
     for chunk in raw.chunks(chunk_size) {
         for &b in chunk {
-            if let Some(line) = asm.push_byte(b) {
-                if let Ok(body) = verify_checksum(line) {
-                    println!("BODY  {}", String::from_utf8_lossy(body));
+            match parser.feed(b) {
+                None => {}
+                Some(Ok(s)) => {
+                    ok += 1;
+                    println!("OK    {s:?}");
                 }
-                match parse_line(line) {
-                    Ok(s) => {
-                        ok += 1;
-                        println!("OK    {s:?}");
-                    }
-                    Err(e) => {
-                        err += 1;
-                        println!("ERR   {e:?}  <- {}", String::from_utf8_lossy(line));
-                    }
+                Some(Err(e)) => {
+                    err += 1;
+                    println!("ERR   {e:?}");
                 }
             }
         }
     }
+
     println!("--- {ok} parsed, {err} errors");
 }

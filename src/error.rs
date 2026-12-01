@@ -1,25 +1,15 @@
 #[derive(Debug, PartialEq, Eq)]
-pub enum ParseError {
+pub enum NmeaError {
     MissingDollar,
     MissingChecksum,
     BadChecksumHex,
     ChecksumMismatch,
+    LineTooLong,
     InvalidCoordinate,
     InvalidSpeed,
+    InvalidNumber,
     InvalidCourse,
     InvalidTime,
     InvalidDate,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum LineError {
-    TooManyCols,
     InvalidValue,
-    InsufficientFields,
-}
-
-impl From<ParseError> for LineError {
-    fn from(_: ParseError) -> Self {
-        LineError::InvalidValue
-    }
 }

@@ -1,15 +1,17 @@
 /// NMEA 0183 caps a sentence at 82 bytes including `$` and CR LF.
-pub const MAX_LINE: usize = 82;
+pub(crate) const MAX_LINE: usize = 82;
 
 /// Collects bytes from a stream and hands back complete lines.
-pub struct LineAssembler {
+///
+/// This is internal framing; firmware should use [`crate::NmeaParser`].
+pub(crate) struct LineAssembler {
     buf: [u8; MAX_LINE],
     len: usize,
     collecting: bool,
 }
 
 impl LineAssembler {
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         let buf: [u8; MAX_LINE] = [0; MAX_LINE];
         let len = 0;
         LineAssembler {
@@ -19,7 +21,7 @@ impl LineAssembler {
         }
     }
 
-    pub fn push_byte(&mut self, byte: u8) -> Option<&[u8]> {
+    pub(crate) fn push_byte(&mut self, byte: u8) -> Option<&[u8]> {
         match byte {
             b'$' => {
                 self.len = 0;

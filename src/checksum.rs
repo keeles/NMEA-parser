@@ -1,35 +1,35 @@
-use crate::error::ParseError;
+use crate::error::NmeaError;
 
 /// Check the checksum of a line like `$GPRMC,...*6A`.
 /// On success, returns the payload: the bytes between `$` and `*`.
-pub fn verify_checksum(line: &[u8]) -> Result<&[u8], ParseError> {
+pub(crate) fn verify_checksum(line: &[u8]) -> Result<&[u8], NmeaError> {
     // Strip the leading '$'. Returns None if it isn't there.
-    let rest = line.strip_prefix(b"$").ok_or(ParseError::MissingDollar)?;
+    let rest = line.strip_prefix(b"$").ok_or(NmeaError::MissingDollar)?;
 
     // Iterate over the rest until you find the position of the *
     let star = rest
         .iter()
         .position(|&b| b == b'*')
-        .ok_or(ParseError::MissingChecksum)?;
+        .ok_or(NmeaError::MissingChecksum)?;
 
     // Split into the payload and the tail, which starts with '*'.
     let (payload, tail) = rest.split_at(star);
 
     // The tail must be exactly: '*', hi digit, lo digit.
     let [b'*', hi, lo] = tail else {
-        return Err(ParseError::BadChecksumHex);
+        return Err(NmeaError::BadChecksumHex);
     };
 
     // get hex value for each nibble
-    let hi_val = hex_val(*hi).ok_or(ParseError::BadChecksumHex)?;
-    let lo_val = hex_val(*lo).ok_or(ParseError::BadChecksumHex)?;
+    let hi_val = hex_val(*hi).ok_or(NmeaError::BadChecksumHex)?;
+    let lo_val = hex_val(*lo).ok_or(NmeaError::BadChecksumHex)?;
 
     // bitshift hi_val, XOR with lo_val to get single byte checksum
     let checksum = (hi_val << 4) | lo_val;
     let sum = payload.iter().fold(0, |acc, &b| acc ^ b);
 
     if sum != checksum {
-        Err(ParseError::ChecksumMismatch)
+        Err(NmeaError::ChecksumMismatch)
     } else {
         Ok(payload)
     }
@@ -68,20 +68,20 @@ mod checksum_tests {
     #[test]
     fn wrong_checksum_is_rejected() {
         let bad = b"$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6B";
-        assert_eq!(verify_checksum(bad), Err(ParseError::ChecksumMismatch));
+        assert_eq!(verify_checksum(bad), Err(NmeaError::ChecksumMismatch));
     }
 
     #[test]
     fn corrupted_payload_is_rejected() {
         let bad = b"$GPRMC,123519,A,4807.038,N,01131.000,E,022.5,084.4,230394,003.1,W*6A";
-        assert_eq!(verify_checksum(bad), Err(ParseError::ChecksumMismatch));
+        assert_eq!(verify_checksum(bad), Err(NmeaError::ChecksumMismatch));
     }
 
     #[test]
     fn missing_dollar() {
         assert_eq!(
             verify_checksum(b"GPRMC,1,2*00"),
-            Err(ParseError::MissingDollar)
+            Err(NmeaError::MissingDollar)
         );
     }
 
@@ -89,7 +89,7 @@ mod checksum_tests {
     fn missing_star() {
         assert_eq!(
             verify_checksum(b"$GPRMC,1,2"),
-            Err(ParseError::MissingChecksum)
+            Err(NmeaError::MissingChecksum)
         );
     }
 
@@ -97,7 +97,7 @@ mod checksum_tests {
     fn non_hex_checksum() {
         assert_eq!(
             verify_checksum(b"$GPRMC,1,2*ZZ"),
-            Err(ParseError::BadChecksumHex)
+            Err(NmeaError::BadChecksumHex)
         );
     }
 
@@ -105,7 +105,7 @@ mod checksum_tests {
     fn truncated_checksum() {
         assert_eq!(
             verify_checksum(b"$GPRMC,1,2*4"),
-            Err(ParseError::BadChecksumHex)
+            Err(NmeaError::BadChecksumHex)
         );
     }
 
