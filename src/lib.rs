@@ -1,5 +1,24 @@
 #![cfg_attr(not(test), no_std)]
 
+mod checksum;
+mod date;
+mod error;
+mod gga;
+mod gsa;
+mod line;
+mod parse;
+mod rmc;
+
+use crate::{
+    checksum::verify_checksum, gga::parse_gga, gsa::parse_gsa, line::LineAssembler, rmc::parse_rmc,
+};
+
+pub use date::Date;
+pub use error::NmeaError;
+pub use gga::Gga;
+pub use gsa::{FixType, Gsa, GsaMode};
+pub use rmc::{Rmc, RmcStatus};
+
 #[derive(Debug)]
 pub enum Sentence {
     Rmc(Rmc),
@@ -68,22 +87,3 @@ fn strip_line_ending(line: &[u8]) -> &[u8] {
     }
     &line[..end]
 }
-
-mod checksum;
-mod date;
-mod error;
-mod gga;
-mod gsa;
-mod line;
-mod parse;
-mod rmc;
-
-use crate::{
-    checksum::verify_checksum, gga::parse_gga, gsa::parse_gsa, line::LineAssembler, rmc::parse_rmc,
-};
-
-pub use date::Date;
-pub use error::NmeaError;
-pub use gga::Gga;
-pub use gsa::{FixType, Gsa, GsaMode};
-pub use rmc::{Rmc, RmcStatus};
