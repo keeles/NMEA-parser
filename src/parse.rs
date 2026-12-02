@@ -1,16 +1,5 @@
 use crate::NmeaError;
 
-// TODO(cleanup): `parse_decimal_to_uint`, `parse_decimal_to_int`, and
-// `parse_speed_mms` duplicate the "split at '.'" logic. Extract one internal
-// helper that returns the scaled magnitude and sign; keep range checks at the
-// call sites.
-//
-// `parse_decimal_to_uint` and `parse_decimal_to_int` now return
-// `InvalidNumber`; `parse_speed_mms` keeps `InvalidSpeed`.
-//
-// TODO(cleanup): `parse_u32` duplicates `parse_u64` plus a range check; express
-// it in terms of `parse_u64`.
-
 /// Takes a byte array of length 6, returns a tuple of day, month, year
 pub(crate) fn parse_date(bytes: &[u8]) -> Result<(u8, u8, u16), NmeaError> {
     fn inner(bytes: &[u8]) -> Option<(u8, u8, u16)> {
@@ -55,18 +44,14 @@ pub(crate) fn parse_utc_ms(bytes: &[u8]) -> Result<u32, NmeaError> {
 /// Takes a byte string of arbitrary length, splits at '.'
 /// returns a u32 representing a floating point number of the provided precision
 pub(crate) fn parse_decimal_to_uint(bytes: &[u8], precision: u32) -> Result<u32, NmeaError> {
-    let (int_part, frac_part) = match bytes.iter().position(|&b| b == b'.') {
-        Some(i) => (&bytes[..i], &bytes[i + 1..]),
-        None => (bytes, &[][..]), // tolerate "5" with no decimal point
-    };
+    let (int_part, frac_part) = split_at_decimal(bytes);
 
     fn inner(int_part: &[u8], frac_part: &[u8], precision: u32) -> Option<u32> {
         let int = parse_u64(int_part)?;
         let frac = parse_decimal(frac_part, precision)?;
 
-        let total = int
-            .checked_mul(10u64.pow(precision))
-            .and_then(|v| v.checked_add(frac))?;
+        let scale = 10u64.checked_pow(precision)?;
+        let total = int.checked_mul(scale).and_then(|v| v.checked_add(frac))?;
 
         u32::try_from(total).ok()
     }
@@ -77,10 +62,7 @@ pub(crate) fn parse_decimal_to_uint(bytes: &[u8], precision: u32) -> Result<u32,
 /// Takes a byte string of arbitrary length, splits at '.'
 /// returns a i32 representing a fixed-point number of the provided precision
 pub(crate) fn parse_decimal_to_int(bytes: &[u8], precision: u32) -> Result<i32, NmeaError> {
-    let (int_part, frac_part) = match bytes.iter().position(|&b| b == b'.') {
-        Some(i) => (&bytes[..i], &bytes[i + 1..]),
-        None => (bytes, &[][..]), // tolerate "5" with no decimal point
-    };
+    let (int_part, frac_part) = split_at_decimal(bytes);
 
     fn inner(int_part: &[u8], frac_part: &[u8], precision: u32) -> Option<i32> {
         let is_negative = matches!(int_part.first(), Some(b'-'));
@@ -88,7 +70,7 @@ pub(crate) fn parse_decimal_to_int(bytes: &[u8], precision: u32) -> Result<i32, 
         let int = parse_i32(int_part)?;
         let frac = parse_decimal(frac_part, precision)? as i32;
 
-        let scaled = int.checked_mul(10i32.pow(precision))?;
+        let scaled = int.checked_mul(10i32.checked_pow(precision)?)?;
         let total = if is_negative {
             scaled.checked_sub(frac)?
         } else {
@@ -100,13 +82,19 @@ pub(crate) fn parse_decimal_to_int(bytes: &[u8], precision: u32) -> Result<i32, 
     inner(int_part, frac_part, precision).ok_or(NmeaError::InvalidNumber)
 }
 
-/// Takes a byte array of speed in knots, splits at '.'
-/// returns speed as mm/s with decimal precision of 3
-pub(crate) fn parse_speed_mms(bytes: &[u8]) -> Result<u32, NmeaError> {
+fn split_at_decimal(bytes: &[u8]) -> (&[u8], &[u8]) {
     let (int_part, frac_part) = match bytes.iter().position(|&b| b == b'.') {
         Some(i) => (&bytes[..i], &bytes[i + 1..]),
         None => (bytes, &[][..]), // tolerate "5" with no decimal point
     };
+
+    (int_part, frac_part)
+}
+
+/// Takes a byte array of speed in knots, splits at '.'
+/// returns speed as mm/s with decimal precision of 3
+pub(crate) fn parse_speed_mms(bytes: &[u8]) -> Result<u32, NmeaError> {
+    let (int_part, frac_part) = split_at_decimal(bytes);
 
     fn inner(int_part: &[u8], frac_part: &[u8], precision: u32) -> Option<u32> {
         let int = parse_u64(int_part)?;
@@ -206,22 +194,12 @@ pub(crate) fn parse_i32(bytes: &[u8]) -> Option<i32> {
 
 /// Takes byte array and returns u32 representation
 pub(crate) fn parse_u32(bytes: &[u8]) -> Option<u32> {
-    bytes.iter().try_fold(0u32, |acc, &b| {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        acc.checked_mul(10)?.checked_add((b - b'0') as u32)
-    })
+    u32::try_from(parse_u64(bytes)?).ok()
 }
 
 /// Takes byte array and returns u8 representation
 pub(crate) fn parse_u8(bytes: &[u8]) -> Option<u8> {
-    bytes.iter().try_fold(0u8, |acc, &b| {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        acc.checked_mul(10)?.checked_add((b - b'0') as u8)
-    })
+    u8::try_from(parse_u64(bytes)?).ok()
 }
 
 /// Takes byte array and returns u64 representation of floating point of provided decimal precision
@@ -233,7 +211,7 @@ pub(crate) fn parse_decimal(bytes: &[u8], precision: u32) -> Option<u64> {
         if !b.is_ascii_digit() {
             return None;
         }
-        acc = acc * 10 + (b - b'0') as u64;
+        acc = acc.checked_mul(10)?.checked_add((b - b'0') as u64)?;
         count += 1;
     }
 
@@ -247,7 +225,8 @@ pub(crate) fn parse_decimal(bytes: &[u8], precision: u32) -> Option<u64> {
     }
 
     // Pad right with zeros if fewer than 7 digits (e.g., "11437" -> 1143700)
-    Some(acc * 10u64.pow(precision - count))
+    let scale = 10u64.checked_pow(precision - count)?;
+    acc.checked_mul(scale)
 }
 
 #[cfg(test)]
@@ -277,6 +256,40 @@ mod tests {
         assert_eq!(parse_u64(b"18446744073709551616"), None); // u64::MAX + 1
     }
 
+    // ---------- parse_u32 / parse_u8 ----------
+
+    #[test]
+    fn u32_valid() {
+        assert_eq!(parse_u32(b"0"), Some(0));
+        assert_eq!(parse_u32(b"007"), Some(7));
+        assert_eq!(parse_u32(b"4294967295"), Some(u32::MAX));
+        assert_eq!(parse_u32(b""), Some(0));
+    }
+
+    #[test]
+    fn u32_rejects_garbage_and_overflow() {
+        assert_eq!(parse_u32(b"12a"), None);
+        assert_eq!(parse_u32(b"-1"), None);
+        assert_eq!(parse_u32(b" 1"), None);
+        assert_eq!(parse_u32(b"4294967296"), None); // u32::MAX + 1
+    }
+
+    #[test]
+    fn u8_valid() {
+        assert_eq!(parse_u8(b"0"), Some(0));
+        assert_eq!(parse_u8(b"007"), Some(7));
+        assert_eq!(parse_u8(b"255"), Some(u8::MAX));
+        assert_eq!(parse_u8(b""), Some(0));
+    }
+
+    #[test]
+    fn u8_rejects_garbage_and_overflow() {
+        assert_eq!(parse_u8(b"12a"), None);
+        assert_eq!(parse_u8(b"-1"), None);
+        assert_eq!(parse_u8(b" 1"), None);
+        assert_eq!(parse_u8(b"256"), None); // u8::MAX + 1
+    }
+
     // ---------- parse_decimal ----------
 
     #[test]
@@ -299,6 +312,28 @@ mod tests {
         assert_eq!(parse_decimal(b"12x", 3), None);
         assert_eq!(parse_decimal(b"123x", 3), None); // garbage past the precision
         assert_eq!(parse_decimal(b"1.2", 3), None);
+    }
+
+    #[test]
+    fn decimal_overflow_is_none_not_a_panic() {
+        // 10^29 exceeds u64, so the padding scale cannot be computed.
+        assert_eq!(parse_decimal(b"5", 30), None);
+        assert_eq!(parse_decimal(b"5", u32::MAX), None);
+        // 21 digits overflow while accumulating the magnitude.
+        assert_eq!(parse_decimal(b"999999999999999999999", 21), None);
+    }
+
+    #[test]
+    fn decimal_conversion_overflow_is_an_error_not_a_panic() {
+        // The fraction parses at precision 20, but 10^20 does not fit in u64/i32.
+        assert!(matches!(
+            parse_decimal_to_uint(b"1.0", 20),
+            Err(NmeaError::InvalidNumber)
+        ));
+        assert!(matches!(
+            parse_decimal_to_int(b"1.0", 20),
+            Err(NmeaError::InvalidNumber)
+        ));
     }
 
     // ---------- parse_coord ----------
