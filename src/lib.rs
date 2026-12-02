@@ -38,7 +38,9 @@ impl NmeaParser {
     }
 
     pub fn feed(&mut self, byte: u8) -> Option<Result<Sentence, NmeaError>> {
-        self.asm.push_byte(byte).map(parse_full_sentence)
+        self.asm
+            .push_byte(byte)
+            .map(|line| line.and_then(parse_full_sentence))
     }
 
     pub fn reset(&mut self) {

@@ -14,7 +14,7 @@
 ## Commands
 
 - `cargo build` — required check for `no_std` compatibility.
-- `cargo test` — 88 library tests and 8 integration tests pass.
+- `cargo test` — 89 library tests and 8 integration tests pass.
 - `cargo test rmc::tests::coord_known_values` — run one test by module path.
 - `cargo test --test pipeline` — run only `tests/pipeline.rs`.
 - `cargo test --test end_to_end` — run the raw-byte pipeline tests.

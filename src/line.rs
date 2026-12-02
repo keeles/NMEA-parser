@@ -1,3 +1,5 @@
+use crate::NmeaError;
+
 /// NMEA 0183 caps a sentence at 82 bytes including `$` and CR LF.
 pub(crate) const MAX_LINE: usize = 82;
 
@@ -21,7 +23,7 @@ impl LineAssembler {
         }
     }
 
-    pub(crate) fn push_byte(&mut self, byte: u8) -> Option<&[u8]> {
+    pub(crate) fn push_byte(&mut self, byte: u8) -> Option<Result<&[u8], NmeaError>> {
         match byte {
             b'$' => {
                 self.len = 0;
@@ -32,7 +34,7 @@ impl LineAssembler {
             b'\n' => {
                 if self.collecting {
                     self.collecting = false;
-                    return Some(&self.buf[..self.len]);
+                    return Some(Ok(&self.buf[..self.len]));
                 }
             }
             b'\r' => {
@@ -45,6 +47,7 @@ impl LineAssembler {
                         self.len += 1;
                     } else {
                         self.collecting = false;
+                        return Some(Err(NmeaError::LineTooLong));
                     }
                 }
             }
@@ -58,42 +61,50 @@ impl LineAssembler {
 mod tests {
     use super::*;
 
-    /// Push every byte; collect the lines that come out as Strings.
-    fn feed(asm: &mut LineAssembler, bytes: &[u8]) -> Vec<String> {
+    /// Push every byte; collect the events that come out as Strings.
+    fn feed(asm: &mut LineAssembler, bytes: &[u8]) -> Vec<Result<String, NmeaError>> {
         let mut out = Vec::new();
         for &b in bytes {
-            if let Some(line) = asm.push_byte(b) {
-                out.push(String::from_utf8_lossy(line).into_owned());
+            if let Some(event) = asm.push_byte(b) {
+                out.push(event.map(|line| String::from_utf8_lossy(line).into_owned()));
             }
         }
         out
     }
 
+    /// Like `feed`, but asserts that every event is a completed line.
+    fn ok_lines(asm: &mut LineAssembler, bytes: &[u8]) -> Vec<String> {
+        feed(asm, bytes)
+            .into_iter()
+            .map(|event| event.expect("unexpected assembler error"))
+            .collect()
+    }
+
     #[test]
     fn complete_line_with_crlf() {
         let mut asm = LineAssembler::new();
-        let lines = feed(&mut asm, b"$GPRMC,1,2*00\r\n");
+        let lines = ok_lines(&mut asm, b"$GPRMC,1,2*00\r\n");
         assert_eq!(lines, vec!["$GPRMC,1,2*00"]);
     }
 
     #[test]
     fn complete_line_with_lf_only() {
         let mut asm = LineAssembler::new();
-        let lines = feed(&mut asm, b"$GPRMC,1,2*00\n");
+        let lines = ok_lines(&mut asm, b"$GPRMC,1,2*00\n");
         assert_eq!(lines, vec!["$GPRMC,1,2*00"]);
     }
 
     #[test]
     fn nothing_returned_until_line_ends() {
         let mut asm = LineAssembler::new();
-        assert!(feed(&mut asm, b"$GPRMC,1,2*00").is_empty());
-        assert_eq!(feed(&mut asm, b"\r\n"), vec!["$GPRMC,1,2*00"]);
+        assert!(ok_lines(&mut asm, b"$GPRMC,1,2*00").is_empty());
+        assert_eq!(ok_lines(&mut asm, b"\r\n"), vec!["$GPRMC,1,2*00"]);
     }
 
     #[test]
     fn two_lines_back_to_back() {
         let mut asm = LineAssembler::new();
-        let lines = feed(&mut asm, b"$AAA,1*00\r\n$BBB,2*00\r\n");
+        let lines = ok_lines(&mut asm, b"$AAA,1*00\r\n$BBB,2*00\r\n");
         assert_eq!(lines, vec!["$AAA,1*00", "$BBB,2*00"]);
     }
 
@@ -104,7 +115,7 @@ mod tests {
             let mut asm = LineAssembler::new();
             let mut lines = Vec::new();
             for chunk in data.chunks(chunk_size) {
-                lines.extend(feed(&mut asm, chunk));
+                lines.extend(ok_lines(&mut asm, chunk));
             }
             assert_eq!(
                 lines,
@@ -117,45 +128,56 @@ mod tests {
     #[test]
     fn garbage_before_dollar_is_ignored() {
         let mut asm = LineAssembler::new();
-        let lines = feed(&mut asm, b"xyz\x00\xff,12$AAA,1*00\r\n");
+        let lines = ok_lines(&mut asm, b"xyz\x00\xff,12$AAA,1*00\r\n");
         assert_eq!(lines, vec!["$AAA,1*00"]);
     }
 
     #[test]
     fn filler_newlines_produce_no_empty_lines() {
         let mut asm = LineAssembler::new();
-        let lines = feed(&mut asm, b"\n\n\r\n$AAA,1*00\r\n\n\n");
+        let lines = ok_lines(&mut asm, b"\n\n\r\n$AAA,1*00\r\n\n\n");
         assert_eq!(lines, vec!["$AAA,1*00"]);
     }
 
     #[test]
     fn new_dollar_restarts_a_cut_off_line() {
         let mut asm = LineAssembler::new();
-        let lines = feed(&mut asm, b"$AAA,1,2$BBB,3*00\r\n");
+        let lines = ok_lines(&mut asm, b"$AAA,1,2$BBB,3*00\r\n");
         assert_eq!(lines, vec!["$BBB,3*00"]);
     }
 
     #[test]
-    fn overlong_line_is_dropped_and_assembler_recovers() {
+    fn overlong_line_reports_once_then_recovers() {
         let mut asm = LineAssembler::new();
         let mut data = vec![b'$'];
         data.extend(std::iter::repeat(b'A').take(MAX_LINE * 2));
         data.extend_from_slice(b"\r\n$BBB,3*00\r\n");
-        let lines = feed(&mut asm, &data);
-        assert_eq!(lines, vec!["$BBB,3*00"]);
+
+        assert_eq!(
+            feed(&mut asm, &data),
+            vec![Err(NmeaError::LineTooLong), Ok("$BBB,3*00".to_string()),]
+        );
     }
 
     #[test]
-    fn line_at_limit_is_kept_one_over_is_dropped() {
+    fn line_at_limit_is_kept() {
         let mut asm = LineAssembler::new();
         let mut ok = vec![b'$'];
         ok.extend(std::iter::repeat(b'A').take(MAX_LINE - 1));
         ok.extend_from_slice(b"\r\n");
-        assert_eq!(feed(&mut asm, &ok).len(), 1);
 
+        let events = feed(&mut asm, &ok);
+        assert_eq!(events.len(), 1);
+        assert!(events[0].is_ok());
+    }
+
+    #[test]
+    fn one_byte_over_limit_reports_line_too_long() {
+        let mut asm = LineAssembler::new();
         let mut over = vec![b'$'];
         over.extend(std::iter::repeat(b'A').take(MAX_LINE));
         over.extend_from_slice(b"\r\n");
-        assert!(feed(&mut asm, &over).is_empty());
+
+        assert_eq!(feed(&mut asm, &over), vec![Err(NmeaError::LineTooLong)]);
     }
 }

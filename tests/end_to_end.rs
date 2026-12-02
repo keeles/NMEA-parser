@@ -48,6 +48,19 @@ fn bad_checksum_does_not_poison_next_line() {
 }
 
 #[test]
+fn overlong_line_reports_error_then_recovers() {
+    let mut data = b"$GPGGA,".to_vec();
+    data.extend_from_slice(&[b'A'; 100]);
+    data.extend_from_slice(b"\r\n");
+    data.extend(sentence("GPGSA,A,3,04,05,,09,12,,,24,,,,,2.5,1.3,2.1"));
+
+    let r = run(&data, 7);
+    assert_eq!(r.len(), 2);
+    assert!(matches!(r[0], Err(NmeaError::LineTooLong)));
+    assert!(matches!(r[1], Ok(Sentence::Gsa(_))));
+}
+
+#[test]
 fn unknown_sentence_is_not_an_error() {
     let r = run(&sentence("GPVTG,054.7,T,034.4,M,005.5,N,010.2,K"), 3);
     assert!(matches!(r[0], Ok(Sentence::Unknown)));
